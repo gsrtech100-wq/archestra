@@ -202,7 +202,9 @@ export class ConfluenceConnector extends BaseConnector {
           // biome-ignore lint/suspicious/noExplicitAny: SDK content types
           pagesToSync.map(async (page: any) => {
             let permissions: ConnectorDocument["permissions"] = {
-              isPublic: true,
+              isPublic: false,
+              users: [],
+              groups: [],
             };
             try {
               const restrictions =
@@ -232,11 +234,13 @@ export class ConfluenceConnector extends BaseConnector {
 
               if (users.length > 0 || groups.length > 0) {
                 permissions = { users, groups, isPublic: false };
+              } else {
+                permissions = { isPublic: true };
               }
             } catch (err) {
-              this.log.debug(
+              this.log.error(
                 { pageId: page.id, error: extractErrorMessage(err) },
-                "Failed to fetch read restrictions for Confluence page, defaulting to public/space-level",
+                "Failed to fetch read restrictions for Confluence page, defaulting to secure private fallback",
               );
             }
 

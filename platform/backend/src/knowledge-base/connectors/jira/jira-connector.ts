@@ -406,15 +406,22 @@ function issuesToDocuments(
       ? projectPermissionsCache?.get(projectKey)
       : undefined;
 
-    let permissions: ConnectorDocument["permissions"] = { isPublic: true };
-    if (
-      projectPerms &&
-      (projectPerms.users.length > 0 || projectPerms.groups.length > 0)
-    ) {
+    let permissions: ConnectorDocument["permissions"];
+    if (projectPerms) {
+      if (projectPerms.users.length > 0 || projectPerms.groups.length > 0) {
+        permissions = {
+          users: projectPerms.users,
+          groups: projectPerms.groups,
+          isPublic: false,
+        };
+      } else {
+        permissions = { isPublic: true };
+      }
+    } else {
       permissions = {
-        users: projectPerms.users,
-        groups: projectPerms.groups,
         isPublic: false,
+        users: [],
+        groups: [],
       };
     }
 
@@ -570,14 +577,14 @@ async function fetchProjectPermissions(
           }
         }
       } catch (e) {
-        log.debug(
+        log.error(
           { projectKey, roleName, error: extractErrorMessage(e) },
           "Failed to fetch project role details",
         );
       }
     }
   } catch (e) {
-    log.debug(
+    log.error(
       { projectKey, error: extractErrorMessage(e) },
       "Failed to fetch project roles",
     );
