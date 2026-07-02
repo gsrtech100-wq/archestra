@@ -473,6 +473,24 @@ class ConnectorSyncService {
           return { ingested: true, documentId: existing.id };
         }
 
+        // Check if ACL changed while content is identical
+        const existingAclSorted = [...(existing.acl ?? [])].sort();
+        const newAclSorted = [...documentAcl].sort();
+        const aclChanged =
+          JSON.stringify(existingAclSorted) !== JSON.stringify(newAclSorted);
+
+        if (aclChanged) {
+          await KbDocumentModel.update(existing.id, { acl: documentAcl });
+          await KbChunkModel.updateAclByDocument(existing.id, documentAcl);
+          log.info(
+            {
+              documentId: doc.id,
+              existingDocId: existing.id,
+            },
+            "Document ACL changed while content remained identical, updated document and chunk ACLs",
+          );
+        }
+
         log.debug(
           {
             documentId: doc.id,
