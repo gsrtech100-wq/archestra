@@ -173,6 +173,16 @@ export class JiraConnector extends BaseConnector {
     checkpoint: JiraCheckpoint,
   ): AsyncGenerator<ConnectorSyncBatch> {
     const client = createV3Client(config, credentials, this.log);
+    const projectKeys = getProjectKeyList(config);
+    const projectPermissionsCache = new Map<
+      string,
+      { users: string[]; groups: string[] }
+    >();
+    for (const key of projectKeys) {
+      const perms = await fetchProjectPermissions(client, key, this.log);
+      projectPermissionsCache.set(key, perms);
+    }
+
     let nextPageToken: string | undefined;
     let hasMore = true;
     let batchIndex = 0;
@@ -192,7 +202,11 @@ export class JiraConnector extends BaseConnector {
           });
 
         const issues = searchResult.issues ?? [];
-        const documents = issuesToDocuments(issues, config);
+        const documents = issuesToDocuments(
+          issues,
+          config,
+          projectPermissionsCache,
+        );
 
         nextPageToken = searchResult.nextPageToken ?? undefined;
         hasMore = !!nextPageToken;
@@ -237,6 +251,16 @@ export class JiraConnector extends BaseConnector {
     checkpoint: JiraCheckpoint,
   ): AsyncGenerator<ConnectorSyncBatch> {
     const client = createV2Client(config, credentials, this.log);
+    const projectKeys = getProjectKeyList(config);
+    const projectPermissionsCache = new Map<
+      string,
+      { users: string[]; groups: string[] }
+    >();
+    for (const key of projectKeys) {
+      const perms = await fetchProjectPermissions(client, key, this.log);
+      projectPermissionsCache.set(key, perms);
+    }
+
     let startAt = 0;
     let hasMore = true;
     let batchIndex = 0;
@@ -256,7 +280,11 @@ export class JiraConnector extends BaseConnector {
           });
 
         const issues = searchResult.issues ?? [];
-        const documents = issuesToDocuments(issues, config);
+        const documents = issuesToDocuments(
+          issues,
+          config,
+          projectPermissionsCache,
+        );
 
         startAt += issues.length;
         hasMore =
@@ -367,16 +395,49 @@ function issuesToDocuments(
   // biome-ignore lint/suspicious/noExplicitAny: SDK issue types vary between v2/v3
   issues: any[],
   config: JiraConfig,
+  projectPermissionsCache?: Map<string, { users: string[]; groups: string[] }>,
 ): ConnectorDocument[] {
   const documents: ConnectorDocument[] = [];
   for (const issue of issues) {
     if (shouldSkipIssue(issue, config.labelsToSkip)) continue;
+
+    const projectKey = issue.fields?.project?.key;
+    const projectPerms = projectKey
+      ? projectPermissionsCache?.get(projectKey)
+      : undefined;
+
+    let permissions: ConnectorDocument["permissions"] = { isPublic: true };
+    if (
+      projectPerms &&
+      (projectPerms.users.length > 0 || projectPerms.groups.length > 0)
+    ) {
+      permissions = {
+        users: projectPerms.users,
+        groups: projectPerms.groups,
+        isPublic: false,
+      };
+    }
+
+    const security = issue.fields?.security;
+    if (security?.name) {
+      const securityGroup = security.name;
+      if (permissions.isPublic) {
+        permissions = {
+          groups: [securityGroup],
+          isPublic: false,
+        };
+      } else {
+        permissions.groups = [...(permissions.groups ?? []), securityGroup];
+      }
+    }
+
     documents.push(
       issueToDocument({
         issue,
         baseUrl: config.jiraBaseUrl,
         isCloud: config.isCloud,
         commentEmailBlacklist: config.commentEmailBlacklist,
+        permissions,
       }),
     );
   }
@@ -470,6 +531,58 @@ function extractJiraErrorDetails(
   }
 
   return details;
+}
+
+async function fetchProjectPermissions(
+  client: Version2Client | Version3Client,
+  projectKey: string,
+  log: pino.Logger,
+): Promise<{ users: string[]; groups: string[] }> {
+  const users = new Set<string>();
+  const groups = new Set<string>();
+  try {
+    const rolesMap = await client.projectRoles.getProjectRoles({
+      projectIdOrKey: projectKey,
+    });
+    for (const roleName of Object.keys(rolesMap)) {
+      try {
+        const roleUrl = rolesMap[roleName];
+        const roleId = Number(roleUrl.split("/").pop());
+        if (Number.isNaN(roleId)) continue;
+
+        const role = await client.projectRoles.getProjectRole({
+          projectIdOrKey: projectKey,
+          id: roleId,
+        });
+        if (role.actors) {
+          for (const actor of role.actors) {
+            if (
+              actor.type === "atlassian-group-role-actor" &&
+              actor.actorGroup?.name
+            ) {
+              groups.add(actor.actorGroup.name);
+            } else if (
+              actor.type === "atlassian-user-role-actor" &&
+              actor.actorUser?.emailAddress
+            ) {
+              users.add(actor.actorUser.emailAddress);
+            }
+          }
+        }
+      } catch (e) {
+        log.debug(
+          { projectKey, roleName, error: extractErrorMessage(e) },
+          "Failed to fetch project role details",
+        );
+      }
+    }
+  } catch (e) {
+    log.debug(
+      { projectKey, error: extractErrorMessage(e) },
+      "Failed to fetch project roles",
+    );
+  }
+  return { users: [...users], groups: [...groups] };
 }
 
 function parseJiraConfig(config: Record<string, unknown>): JiraConfig | null {
@@ -585,8 +698,9 @@ function issueToDocument(params: {
   baseUrl: string;
   isCloud: boolean;
   commentEmailBlacklist?: string[];
+  permissions?: ConnectorDocument["permissions"];
 }): ConnectorDocument {
-  const { issue, baseUrl, isCloud, commentEmailBlacklist } = params;
+  const { issue, baseUrl, isCloud, commentEmailBlacklist, permissions } = params;
   const fields = issue.fields ?? {};
 
   const descriptionText = isCloud
@@ -635,6 +749,7 @@ function issueToDocument(params: {
       updated: toDateOnly(fields.updated),
       dueDate: toDateOnly(fields.duedate),
     },
+    permissions,
     updatedAt: fields.updated ? new Date(fields.updated) : undefined,
   };
 }
