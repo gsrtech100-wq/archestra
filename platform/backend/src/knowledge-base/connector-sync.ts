@@ -165,6 +165,7 @@ class ConnectorSyncService {
               connectorId,
               connectorType: connector.connectorType,
               organizationId: connector.organizationId,
+              connector,
               acl: documentAcl,
               log: runLog,
             });
@@ -395,11 +396,19 @@ class ConnectorSyncService {
     connectorId: string;
     connectorType: string;
     organizationId: string;
+    connector: KnowledgeBaseConnector;
     acl: AclEntry[];
     log: pino.Logger;
   }): Promise<{ ingested: boolean; documentId: string | null }> {
-    const { doc, connectorId, connectorType, organizationId, acl, log } =
+    const { doc, connectorId, connectorType, organizationId, connector, acl, log } =
       params;
+
+    const documentAcl = connector.visibility === "auto-sync-permissions"
+      ? knowledgeSourceAccessControlService.buildConnectorDocumentAccessControlList({
+          connector,
+          permissions: doc.permissions,
+        })
+      : acl;
 
     // Include media data in hash so unchanged images are properly skipped.
     const hashInput = doc.mediaContent
@@ -436,7 +445,7 @@ class ConnectorSyncService {
             mediaContent: doc.mediaContent,
             metadata: doc.metadata,
             connectorType,
-            acl,
+            acl: documentAcl,
             log,
           });
 
@@ -470,7 +479,7 @@ class ConnectorSyncService {
         content: doc.content,
         contentHash,
         sourceUrl: doc.sourceUrl ?? null,
-        acl,
+        acl: documentAcl,
         metadata: doc.metadata,
         embeddingStatus: "pending",
       });
@@ -484,7 +493,7 @@ class ConnectorSyncService {
         mediaContent: doc.mediaContent,
         metadata: doc.metadata,
         connectorType,
-        acl,
+        acl: documentAcl,
         log,
       });
 
@@ -507,7 +516,7 @@ class ConnectorSyncService {
       content: doc.content,
       contentHash,
       sourceUrl: doc.sourceUrl,
-      acl,
+      acl: documentAcl,
       metadata: doc.metadata,
     });
 
@@ -518,7 +527,7 @@ class ConnectorSyncService {
       mediaContent: doc.mediaContent,
       metadata: doc.metadata,
       connectorType,
-      acl,
+      acl: documentAcl,
       log,
     });
 
