@@ -10,6 +10,7 @@ import {
 // Mock confluence.js SDK
 const mockGetSpaces = vi.fn();
 const mockSearchContentByCQL = vi.fn();
+const mockGetContentRestrictionStatusForOperation = vi.fn();
 const mockSendRequest = vi.fn();
 const capturedConfluenceConfigs: Record<string, unknown>[] = [];
 
@@ -17,6 +18,10 @@ vi.mock("confluence.js", () => ({
   ConfluenceClient: class MockConfluenceClient {
     space = { getSpaces: mockGetSpaces };
     content = { searchContentByCQL: mockSearchContentByCQL };
+    contentRestrictions = {
+      getContentRestrictionStatusForOperation:
+        mockGetContentRestrictionStatusForOperation,
+    };
     sendRequest = mockSendRequest;
     // biome-ignore lint/suspicious/noExplicitAny: mock constructor
     constructor(config: any) {
@@ -229,6 +234,45 @@ describe("ConfluenceConnector", () => {
       expect(batches[0].documents[0].title).toBe("Getting Started");
       expect(batches[0].documents[1].id).toBe("456");
       expect(batches[0].hasMore).toBe(false);
+    });
+
+    test("populates page permissions from page restrictions", async () => {
+      const pages = [makePage("123", "Getting Started")];
+
+      mockSearchContentByCQL.mockResolvedValueOnce({
+        results: pages,
+        size: pages.length,
+      });
+
+      mockGetContentRestrictionStatusForOperation.mockResolvedValueOnce({
+        restrictions: {
+          user: {
+            results: [{ emailAddress: "bob@example.com" }],
+          },
+          group: {
+            results: [{ name: "confluence-users" }],
+          },
+        },
+      });
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      expect(batches[0].documents).toHaveLength(1);
+
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: ["bob@example.com"],
+        groups: ["confluence-users"],
+      });
     });
 
     test("passes CQL with space filter", async () => {
