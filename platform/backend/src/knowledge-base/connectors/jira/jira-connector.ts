@@ -176,7 +176,7 @@ export class JiraConnector extends BaseConnector {
     const projectKeys = getProjectKeyList(config);
     const projectPermissionsCache = new Map<
       string,
-      { users: string[]; groups: string[] }
+      { users: string[]; groups: string[] } | null
     >();
     for (const key of projectKeys) {
       const perms = await fetchProjectPermissions(client, key, this.log);
@@ -254,7 +254,7 @@ export class JiraConnector extends BaseConnector {
     const projectKeys = getProjectKeyList(config);
     const projectPermissionsCache = new Map<
       string,
-      { users: string[]; groups: string[] }
+      { users: string[]; groups: string[] } | null
     >();
     for (const key of projectKeys) {
       const perms = await fetchProjectPermissions(client, key, this.log);
@@ -544,7 +544,7 @@ async function fetchProjectPermissions(
   client: Version2Client | Version3Client,
   projectKey: string,
   log: pino.Logger,
-): Promise<{ users: string[]; groups: string[] }> {
+): Promise<{ users: string[]; groups: string[] } | null> {
   const users = new Set<string>();
   const groups = new Set<string>();
   try {
@@ -588,6 +588,7 @@ async function fetchProjectPermissions(
       { projectKey, error: extractErrorMessage(e) },
       "Failed to fetch project roles",
     );
+    return null;
   }
   return { users: [...users], groups: [...groups] };
 }
