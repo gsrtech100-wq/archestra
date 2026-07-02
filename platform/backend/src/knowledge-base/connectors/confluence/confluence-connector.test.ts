@@ -275,6 +275,95 @@ describe("ConfluenceConnector", () => {
       });
     });
 
+    test("defaults page permissions to secure private when restrictions lookup fails with HTTP 429", async () => {
+      const pages = [makePage("123", "Getting Started")];
+      mockSearchContentByCQL.mockResolvedValueOnce({
+        results: pages,
+        size: pages.length,
+      });
+
+      const err = new Error("Too Many Requests");
+      // biome-ignore lint/suspicious/noExplicitAny: test mocking
+      (err as any).status = 429;
+      mockGetContentRestrictionStatusForOperation.mockRejectedValueOnce(err);
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: [],
+        groups: [],
+      });
+    });
+
+    test("defaults page permissions to secure private when restrictions lookup fails with HTTP 403", async () => {
+      const pages = [makePage("123", "Getting Started")];
+      mockSearchContentByCQL.mockResolvedValueOnce({
+        results: pages,
+        size: pages.length,
+      });
+
+      const err = new Error("Forbidden");
+      // biome-ignore lint/suspicious/noExplicitAny: test mocking
+      (err as any).status = 403;
+      mockGetContentRestrictionStatusForOperation.mockRejectedValueOnce(err);
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: [],
+        groups: [],
+      });
+    });
+
+    test("defaults page permissions to secure private when restrictions lookup fails with Timeout/Network error", async () => {
+      const pages = [makePage("123", "Getting Started")];
+      mockSearchContentByCQL.mockResolvedValueOnce({
+        results: pages,
+        size: pages.length,
+      });
+
+      mockGetContentRestrictionStatusForOperation.mockRejectedValueOnce(
+        new Error("Timeout/Network Failure"),
+      );
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: [],
+        groups: [],
+      });
+    });
+
     test("passes CQL with space filter", async () => {
       mockSearchContentByCQL.mockResolvedValueOnce({
         results: [],
