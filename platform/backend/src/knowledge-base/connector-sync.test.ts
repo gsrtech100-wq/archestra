@@ -510,6 +510,7 @@ describe("ConnectorSyncService", () => {
           users: ["userB@test.com"],
           groups: [],
         },
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
       } as any,
     ]);
     mockGetConnector.mockReturnValue(mockImpl);
