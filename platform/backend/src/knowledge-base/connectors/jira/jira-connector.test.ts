@@ -71,6 +71,44 @@ describe("JiraConnector", () => {
     });
   }
 
+  function projectRolesHandler(host = CLOUD_HOST, version = 3) {
+    return [
+      http.get(`${host}/rest/api/${version}/project/:projectKey/role`, () => {
+        return HttpResponse.json({
+          Users: `${host}/rest/api/${version}/project/PROJ/role/10001`,
+        });
+      }),
+      http.get(
+        `${host}/rest/api/${version}/project/:projectKey/role/:roleId`,
+        () => {
+          return HttpResponse.json({
+            id: 10001,
+            name: "Users",
+            actors: [
+              {
+                id: "1",
+                displayName: "Alice",
+                type: "atlassian-user-role-actor",
+                actorUser: {
+                  accountId: "alice-id",
+                  emailAddress: "alice@company.com",
+                },
+              },
+              {
+                id: "2",
+                displayName: "Jira Software Users",
+                type: "atlassian-group-role-actor",
+                actorGroup: {
+                  name: "jira-software-users",
+                },
+              },
+            ],
+          });
+        },
+      ),
+    ];
+  }
+
   const validConfig = {
     jiraBaseUrl: "https://mysite.atlassian.net",
     isCloud: true,
@@ -87,6 +125,12 @@ describe("JiraConnector", () => {
     enhancedSearchBodies.length = 0;
     v2SearchBodies.length = 0;
     connector = new JiraConnector();
+
+    server.use(
+      ...projectRolesHandler(CLOUD_HOST, 3),
+      ...projectRolesHandler(SERVER_HOST, 2),
+      ...projectRolesHandler(COMPANY_HOST, 3),
+    );
   });
 
   describe("validateConfig", () => {
@@ -289,6 +333,130 @@ describe("JiraConnector", () => {
       expect(batches[0].documents[0].title).toBe("First issue");
       expect(batches[0].documents[1].id).toBe("PROJ-2");
       expect(batches[0].hasMore).toBe(false);
+    });
+
+    test("populates issue permissions from project roles and issue security level", async () => {
+      const issueWithSecurity = makeIssue("PROJ-1", "First issue");
+      // biome-ignore lint/suspicious/noExplicitAny: test mocking
+      (issueWithSecurity.fields as any).security = {
+        id: "10000",
+        name: "Internal Only",
+      };
+
+      server.use(
+        enhancedSearchHandler([
+          { issues: [issueWithSecurity], nextPageToken: null },
+        ]),
+      );
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      expect(batches[0].documents).toHaveLength(1);
+
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: ["alice@company.com"],
+        groups: ["jira-software-users", "Internal Only"],
+      });
+    });
+
+    test("defaults issue permissions to secure private when roles lookup fails with HTTP 429", async () => {
+      const issue = makeIssue("PROJ-1", "First issue");
+
+      server.use(
+        http.get(`${CLOUD_HOST}/rest/api/3/project/:projectKey/role`, () => {
+          return HttpResponse.json(
+            { errorMessages: ["Too Many Requests"] },
+            { status: 429 },
+          );
+        }),
+        enhancedSearchHandler([{ issues: [issue], nextPageToken: null }]),
+      );
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: [],
+        groups: [],
+      });
+    });
+
+    test("defaults issue permissions to secure private when roles lookup fails with HTTP 403", async () => {
+      const issue = makeIssue("PROJ-1", "First issue");
+
+      server.use(
+        http.get(`${CLOUD_HOST}/rest/api/3/project/:projectKey/role`, () => {
+          return HttpResponse.json(
+            { errorMessages: ["Forbidden"] },
+            { status: 403 },
+          );
+        }),
+        enhancedSearchHandler([{ issues: [issue], nextPageToken: null }]),
+      );
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: [],
+        groups: [],
+      });
+    });
+
+    test("defaults issue permissions to secure private when roles lookup fails with Timeout/Network error", async () => {
+      const issue = makeIssue("PROJ-1", "First issue");
+
+      server.use(
+        http.get(`${CLOUD_HOST}/rest/api/3/project/:projectKey/role`, () => {
+          return HttpResponse.error();
+        }),
+        enhancedSearchHandler([{ issues: [issue], nextPageToken: null }]),
+      );
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: [],
+        groups: [],
+      });
     });
 
     test("passes JQL and fields to search", async () => {

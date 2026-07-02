@@ -1,5 +1,7 @@
 // This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
+import { inArray } from "drizzle-orm";
 import { userHasPermission } from "@/auth/utils";
+import db, { schema } from "@/database";
 import {
   KbChunkModel,
   KbDocumentModel,
@@ -26,6 +28,7 @@ type VisibilityScopedKnowledgeSourceUpdates = Partial<{
 interface KnowledgeSourceAccessControlContext {
   canReadAll: boolean;
   teamIds: string[];
+  externalGroupIdentifiers: string[];
 }
 
 function buildDocumentAccessControlList(params: {
@@ -45,6 +48,23 @@ function buildDocumentAccessControlList(params: {
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
     case "team-scoped":
       return params.teamIds.map((id): AclEntry => `team:${id}`);
+    case "auto-sync-permissions": {
+      if (params.permissions?.isPublic) {
+        return ["org:*"];
+      }
+      const acl: AclEntry[] = [];
+      if (params.permissions?.users) {
+        for (const email of params.permissions.users) {
+          acl.push(`user_email:${email}`);
+        }
+      }
+      if (params.permissions?.groups) {
+        for (const group of params.permissions.groups) {
+          acl.push(`group:${group}`);
+        }
+      }
+      return acl;
+    }
     // SPDX-SnippetEnd
   }
 }
@@ -52,6 +72,7 @@ function buildDocumentAccessControlList(params: {
 export function buildUserAccessControlList(params: {
   userEmail: string;
   teamIds: string[];
+  externalGroupIdentifiers?: string[];
 }): AclEntry[] {
   const acl: AclEntry[] = ["org:*", `user_email:${params.userEmail}`];
 
@@ -60,6 +81,11 @@ export function buildUserAccessControlList(params: {
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   for (const teamId of params.teamIds) {
     acl.push(`team:${teamId}`);
+  }
+  if (params.externalGroupIdentifiers) {
+    for (const group of params.externalGroupIdentifiers) {
+      acl.push(`group:${group}`);
+    }
   }
   // SPDX-SnippetEnd
 
@@ -101,9 +127,25 @@ class KnowledgeSourceAccessControlService {
       TeamModel.getUserTeamIds(params.userId),
     ]);
 
+    let externalGroupIdentifiers: string[] = [];
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    if (teamIds.length > 0) {
+      const mappings = await db
+        .select({
+          groupIdentifier: schema.teamExternalGroupsTable.groupIdentifier,
+        })
+        .from(schema.teamExternalGroupsTable)
+        .where(inArray(schema.teamExternalGroupsTable.teamId, teamIds));
+      externalGroupIdentifiers = mappings.map((m) => m.groupIdentifier);
+    }
+    // SPDX-SnippetEnd
+
     return {
       canReadAll,
       teamIds,
+      externalGroupIdentifiers,
     };
   }
 
@@ -143,10 +185,16 @@ class KnowledgeSourceAccessControlService {
 
   buildConnectorDocumentAccessControlList(params: {
     connector: KnowledgeBaseConnector;
+    permissions?: {
+      users?: string[];
+      groups?: string[];
+      isPublic?: boolean;
+    };
   }): AclEntry[] {
     return buildDocumentAccessControlList({
       visibility: params.connector.visibility,
       teamIds: params.connector.teamIds,
+      permissions: params.permissions,
     });
   }
 

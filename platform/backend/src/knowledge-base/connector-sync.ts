@@ -165,6 +165,7 @@ class ConnectorSyncService {
               connectorId,
               connectorType: connector.connectorType,
               organizationId: connector.organizationId,
+              connector,
               acl: documentAcl,
               log: runLog,
             });
@@ -395,11 +396,29 @@ class ConnectorSyncService {
     connectorId: string;
     connectorType: string;
     organizationId: string;
+    connector: KnowledgeBaseConnector;
     acl: AclEntry[];
     log: pino.Logger;
   }): Promise<{ ingested: boolean; documentId: string | null }> {
-    const { doc, connectorId, connectorType, organizationId, acl, log } =
-      params;
+    const {
+      doc,
+      connectorId,
+      connectorType,
+      organizationId,
+      connector,
+      acl,
+      log,
+    } = params;
+
+    const documentAcl =
+      connector.visibility === "auto-sync-permissions"
+        ? knowledgeSourceAccessControlService.buildConnectorDocumentAccessControlList(
+            {
+              connector,
+              permissions: doc.permissions,
+            },
+          )
+        : acl;
 
     // Include media data in hash so unchanged images are properly skipped.
     const hashInput = doc.mediaContent
@@ -436,7 +455,7 @@ class ConnectorSyncService {
             mediaContent: doc.mediaContent,
             metadata: doc.metadata,
             connectorType,
-            acl,
+            acl: documentAcl,
             log,
           });
 
@@ -452,6 +471,24 @@ class ConnectorSyncService {
             "Document had no chunks despite unchanged content, repaired and re-queued",
           );
           return { ingested: true, documentId: existing.id };
+        }
+
+        // Check if ACL changed while content is identical
+        const existingAclSorted = [...(existing.acl ?? [])].sort();
+        const newAclSorted = [...documentAcl].sort();
+        const aclChanged =
+          JSON.stringify(existingAclSorted) !== JSON.stringify(newAclSorted);
+
+        if (aclChanged) {
+          await KbDocumentModel.update(existing.id, { acl: documentAcl });
+          await KbChunkModel.updateAclByDocument(existing.id, documentAcl);
+          log.info(
+            {
+              documentId: doc.id,
+              existingDocId: existing.id,
+            },
+            "Document ACL changed while content remained identical, updated document and chunk ACLs",
+          );
         }
 
         log.debug(
@@ -470,7 +507,7 @@ class ConnectorSyncService {
         content: doc.content,
         contentHash,
         sourceUrl: doc.sourceUrl ?? null,
-        acl,
+        acl: documentAcl,
         metadata: doc.metadata,
         embeddingStatus: "pending",
       });
@@ -484,7 +521,7 @@ class ConnectorSyncService {
         mediaContent: doc.mediaContent,
         metadata: doc.metadata,
         connectorType,
-        acl,
+        acl: documentAcl,
         log,
       });
 
@@ -507,7 +544,7 @@ class ConnectorSyncService {
       content: doc.content,
       contentHash,
       sourceUrl: doc.sourceUrl,
-      acl,
+      acl: documentAcl,
       metadata: doc.metadata,
     });
 
@@ -518,7 +555,7 @@ class ConnectorSyncService {
       mediaContent: doc.mediaContent,
       metadata: doc.metadata,
       connectorType,
-      acl,
+      acl: documentAcl,
       log,
     });
 

@@ -193,15 +193,67 @@ export class ConfluenceConnector extends BaseConnector {
         const results = searchResult.results ?? [];
         const documents: ConnectorDocument[] = [];
 
-        for (const page of results) {
-          if (shouldSkipPage(page, parsed.labelsToSkip)) {
-            continue;
-          }
+        const pagesToSync = results.filter(
+          // biome-ignore lint/suspicious/noExplicitAny: SDK content types
+          (page: any) => !shouldSkipPage(page, parsed.labelsToSkip),
+        );
 
-          documents.push(
-            pageToDocument(page, parsed.confluenceUrl, parsed.isCloud),
-          );
-        }
+        const pageDocs = await Promise.all(
+          // biome-ignore lint/suspicious/noExplicitAny: SDK content types
+          pagesToSync.map(async (page: any) => {
+            let permissions: ConnectorDocument["permissions"] = {
+              isPublic: false,
+              users: [],
+              groups: [],
+            };
+            try {
+              const restrictions =
+                await client.contentRestrictions.getContentRestrictionStatusForOperation(
+                  {
+                    id: page.id,
+                    operationKey: "read",
+                    expand: ["restrictions.user", "restrictions.group"],
+                  },
+                );
+
+              const resUser =
+                // biome-ignore lint/suspicious/noExplicitAny: SDK response type
+                (restrictions as any).restrictions?.user?.results ?? [];
+              const resGroup =
+                // biome-ignore lint/suspicious/noExplicitAny: SDK response type
+                (restrictions as any).restrictions?.group?.results ?? [];
+
+              const users = resUser
+                // biome-ignore lint/suspicious/noExplicitAny: SDK response type
+                .map((u: any) => u.emailAddress || u.email)
+                .filter(Boolean);
+              const groups = resGroup
+                // biome-ignore lint/suspicious/noExplicitAny: SDK response type
+                .map((g: any) => g.name || g.groupname)
+                .filter(Boolean);
+
+              if (users.length > 0 || groups.length > 0) {
+                permissions = { users, groups, isPublic: false };
+              } else {
+                permissions = { isPublic: true };
+              }
+            } catch (err) {
+              this.log.error(
+                { pageId: page.id, error: extractErrorMessage(err) },
+                "Failed to fetch read restrictions for Confluence page, defaulting to secure private fallback",
+              );
+            }
+
+            return pageToDocument(
+              page,
+              parsed.confluenceUrl,
+              parsed.isCloud,
+              permissions,
+            );
+          }),
+        );
+
+        documents.push(...pageDocs);
 
         const nextUrl: string | undefined = searchResult._links?.next;
 
@@ -407,6 +459,7 @@ function pageToDocument(
   page: any,
   baseUrl: string,
   isCloud: boolean,
+  permissions?: ConnectorDocument["permissions"],
 ): ConnectorDocument {
   const htmlContent: string = page.body?.storage?.value ?? "";
   const plainText = stripHtmlTags(htmlContent);
@@ -432,6 +485,7 @@ function pageToDocument(
         page.metadata?.labels?.results?.map((l: { name: string }) => l.name) ??
         [],
     },
+    permissions,
     updatedAt: page.version?.when ? new Date(page.version.when) : undefined,
   };
 }

@@ -32,7 +32,7 @@ function partitionTestFiles(): { mocked: string[]; clean: string[] } {
   })) {
     if (!entry.isFile() || !entry.name.endsWith(".test.ts")) continue;
     const absolute = path.join(entry.parentPath, entry.name);
-    const relative = `./${path.relative(__dirname, absolute)}`;
+    const relative = `./${path.relative(__dirname, absolute).replace(/\\/g, "/")}`;
     if (usesModuleMocks.test(readFileSync(absolute, "utf-8"))) {
       mocked.push(relative);
     } else {
