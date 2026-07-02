@@ -48,6 +48,18 @@ class KbChunkModel {
     return result?.count ?? 0;
   }
 
+  static async updateAclByDocument(
+    documentId: string,
+    acl: AclEntry[],
+  ): Promise<number> {
+    const result = await db
+      .update(schema.kbChunksTable)
+      .set({ acl })
+      .where(eq(schema.kbChunksTable.documentId, documentId));
+
+    return result.rowCount ?? 0;
+  }
+
   static async updateAclByConnector(
     connectorId: string,
     acl: AclEntry[],
