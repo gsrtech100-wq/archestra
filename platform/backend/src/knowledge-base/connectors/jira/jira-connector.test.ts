@@ -369,6 +369,96 @@ describe("JiraConnector", () => {
       });
     });
 
+    test("defaults issue permissions to secure private when roles lookup fails with HTTP 429", async () => {
+      const issue = makeIssue("PROJ-1", "First issue");
+
+      server.use(
+        http.get(`${CLOUD_HOST}/rest/api/3/project/:projectKey/role`, () => {
+          return HttpResponse.json(
+            { errorMessages: ["Too Many Requests"] },
+            { status: 429 },
+          );
+        }),
+        enhancedSearchHandler([{ issues: [issue], nextPageToken: null }]),
+      );
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: [],
+        groups: [],
+      });
+    });
+
+    test("defaults issue permissions to secure private when roles lookup fails with HTTP 403", async () => {
+      const issue = makeIssue("PROJ-1", "First issue");
+
+      server.use(
+        http.get(`${CLOUD_HOST}/rest/api/3/project/:projectKey/role`, () => {
+          return HttpResponse.json(
+            { errorMessages: ["Forbidden"] },
+            { status: 403 },
+          );
+        }),
+        enhancedSearchHandler([{ issues: [issue], nextPageToken: null }]),
+      );
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: [],
+        groups: [],
+      });
+    });
+
+    test("defaults issue permissions to secure private when roles lookup fails with Timeout/Network error", async () => {
+      const issue = makeIssue("PROJ-1", "First issue");
+
+      server.use(
+        http.get(`${CLOUD_HOST}/rest/api/3/project/:projectKey/role`, () => {
+          return HttpResponse.error();
+        }),
+        enhancedSearchHandler([{ issues: [issue], nextPageToken: null }]),
+      );
+
+      const batches = [];
+      for await (const batch of connector.sync({
+        config: validConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches).toHaveLength(1);
+      const doc = batches[0].documents[0];
+      expect(doc.permissions).toEqual({
+        isPublic: false,
+        users: [],
+        groups: [],
+      });
+    });
+
     test("passes JQL and fields to search", async () => {
       server.use(enhancedSearchHandler([{ issues: [], nextPageToken: null }]));
 
