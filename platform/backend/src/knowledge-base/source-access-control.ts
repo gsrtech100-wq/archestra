@@ -185,10 +185,16 @@ class KnowledgeSourceAccessControlService {
 
   buildConnectorDocumentAccessControlList(params: {
     connector: KnowledgeBaseConnector;
+    permissions?: {
+      users?: string[];
+      groups?: string[];
+      isPublic?: boolean;
+    };
   }): AclEntry[] {
     return buildDocumentAccessControlList({
       visibility: params.connector.visibility,
       teamIds: params.connector.teamIds,
+      permissions: params.permissions,
     });
   }
 
