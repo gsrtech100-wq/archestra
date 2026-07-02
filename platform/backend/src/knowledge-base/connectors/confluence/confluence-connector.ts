@@ -194,10 +194,12 @@ export class ConfluenceConnector extends BaseConnector {
         const documents: ConnectorDocument[] = [];
 
         const pagesToSync = results.filter(
+          // biome-ignore lint/suspicious/noExplicitAny: SDK content types
           (page: any) => !shouldSkipPage(page, parsed.labelsToSkip),
         );
 
         const pageDocs = await Promise.all(
+          // biome-ignore lint/suspicious/noExplicitAny: SDK content types
           pagesToSync.map(async (page: any) => {
             let permissions: ConnectorDocument["permissions"] = {
               isPublic: true,
@@ -213,14 +215,18 @@ export class ConfluenceConnector extends BaseConnector {
                 );
 
               const resUser =
+                // biome-ignore lint/suspicious/noExplicitAny: SDK response type
                 (restrictions as any).restrictions?.user?.results ?? [];
               const resGroup =
+                // biome-ignore lint/suspicious/noExplicitAny: SDK response type
                 (restrictions as any).restrictions?.group?.results ?? [];
 
               const users = resUser
+                // biome-ignore lint/suspicious/noExplicitAny: SDK response type
                 .map((u: any) => u.emailAddress || u.email)
                 .filter(Boolean);
               const groups = resGroup
+                // biome-ignore lint/suspicious/noExplicitAny: SDK response type
                 .map((g: any) => g.name || g.groupname)
                 .filter(Boolean);
 
