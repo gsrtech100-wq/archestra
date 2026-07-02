@@ -447,4 +447,86 @@ describe("ConnectorSyncService", () => {
     expect(chunks[0].acl).toEqual([`team:${connectorTeam.id}`]);
     expect(chunks[1].acl).toEqual([`team:${connectorTeam.id}`]);
   });
+
+  test("executeSync updates document and chunk ACLs when ACL changes but content remains identical", async ({
+    makeOrganization,
+    makeKnowledgeBase,
+    makeKnowledgeBaseConnector,
+  }) => {
+    const org = await makeOrganization();
+    const kb = await makeKnowledgeBase(org.id);
+    const secretId = await createSecret();
+
+    // Visibility: auto-sync-permissions
+    const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
+      visibility: "auto-sync-permissions",
+    });
+
+    await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
+
+    // Pre-create document with old permissions (private user A)
+    const content = "Content of doc 1";
+    const contentHash = createHash("sha256").update(content).digest("hex");
+
+    await KbDocumentModel.create({
+      organizationId: org.id,
+      sourceId: "ext-1",
+      connectorId: connector.id,
+      title: "Doc 1",
+      content,
+      contentHash,
+      acl: ["user_email:userA@test.com"],
+    });
+
+    const existingDoc = await KbDocumentModel.findBySourceId({
+      connectorId: connector.id,
+      sourceId: "ext-1",
+    });
+
+    if (!existingDoc) {
+      expect.fail("Existing document not found");
+      return;
+    }
+
+    await KbChunkModel.insertMany([
+      {
+        documentId: existingDoc.id,
+        content: "chunk 1",
+        chunkIndex: 0,
+        acl: ["user_email:userA@test.com"],
+      },
+    ]);
+
+    setupSecret();
+
+    // New permissions: user B
+    const mockImpl = makeMockConnector([
+      {
+        id: "ext-1",
+        title: "Doc 1",
+        content,
+        permissions: {
+          isPublic: false,
+          users: ["userB@test.com"],
+          groups: [],
+        },
+      } as any,
+    ]);
+    mockGetConnector.mockReturnValue(mockImpl);
+
+    const result = await connectorSyncService.executeSync(connector.id);
+
+    expect(result.status).toBe("success");
+
+    // Retrieve updated document and chunk
+    const updatedDoc = await KbDocumentModel.findById(existingDoc.id);
+    expect(updatedDoc?.acl).toEqual(["user_email:userB@test.com"]);
+
+    const chunks = await KbChunkModel.findByDocument(existingDoc.id);
+    expect(chunks[0].acl).toEqual(["user_email:userB@test.com"]);
+
+    // Check that we didn't re-ingest (documentsIngested should be 0 because content was skipped)
+    const run = await ConnectorRunModel.findById(result.runId);
+    expect(run?.documentsIngested).toBe(0);
+  });
 });
