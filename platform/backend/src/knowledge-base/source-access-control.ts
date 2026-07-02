@@ -1,7 +1,7 @@
 // This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import { inArray } from "drizzle-orm";
-import db, { schema } from "@/database";
 import { userHasPermission } from "@/auth/utils";
+import db, { schema } from "@/database";
 import {
   KbChunkModel,
   KbDocumentModel,

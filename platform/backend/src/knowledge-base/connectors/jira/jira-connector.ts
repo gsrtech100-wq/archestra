@@ -700,7 +700,8 @@ function issueToDocument(params: {
   commentEmailBlacklist?: string[];
   permissions?: ConnectorDocument["permissions"];
 }): ConnectorDocument {
-  const { issue, baseUrl, isCloud, commentEmailBlacklist, permissions } = params;
+  const { issue, baseUrl, isCloud, commentEmailBlacklist, permissions } =
+    params;
   const fields = issue.fields ?? {};
 
   const descriptionText = isCloud

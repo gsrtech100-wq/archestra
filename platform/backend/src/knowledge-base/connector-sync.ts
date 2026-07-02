@@ -400,15 +400,25 @@ class ConnectorSyncService {
     acl: AclEntry[];
     log: pino.Logger;
   }): Promise<{ ingested: boolean; documentId: string | null }> {
-    const { doc, connectorId, connectorType, organizationId, connector, acl, log } =
-      params;
+    const {
+      doc,
+      connectorId,
+      connectorType,
+      organizationId,
+      connector,
+      acl,
+      log,
+    } = params;
 
-    const documentAcl = connector.visibility === "auto-sync-permissions"
-      ? knowledgeSourceAccessControlService.buildConnectorDocumentAccessControlList({
-          connector,
-          permissions: doc.permissions,
-        })
-      : acl;
+    const documentAcl =
+      connector.visibility === "auto-sync-permissions"
+        ? knowledgeSourceAccessControlService.buildConnectorDocumentAccessControlList(
+            {
+              connector,
+              permissions: doc.permissions,
+            },
+          )
+        : acl;
 
     // Include media data in hash so unchanged images are properly skipped.
     const hashInput = doc.mediaContent
